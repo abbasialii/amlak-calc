@@ -8,7 +8,7 @@ def num_to_persian_words(n):
     tens = ["", "ده", "بیست", "سی", "چهل", "پنجاه", "شصت", "هفتاد", "هشتاد", "نود"]
     teens = ["ده", "یازده", "دوازده", "سیزده", "چهارده", "پانزده", "شانزده", "هفده", "هجده", "نوزده"]
     hundreds = ["", "صد", "دویست", "سیصد", "چهارصد", "پانصد", "ششصد", "هفتصد", "هشتصد", "نهصد"]
-    magnitudes = ["", " هزار", " میلیون", " میلیارد", " هزار میلیارد"]
+    magnitudes = ["", " هزار", " میلیون", " میلیارد", " هزار میلیارد", " بیلیارد"]
     
     def convert_less_than_1000(num):
         if num == 0: return ""
@@ -27,7 +27,7 @@ def num_to_persian_words(n):
         
     parts = []
     mag_index = 0
-    while n > 0:
+    while n > 0 and mag_index < len(magnitudes):
         chunk = n % 1000
         if chunk > 0:
             chunk_str = convert_less_than_1000(chunk)
@@ -48,6 +48,16 @@ def main(page: ft.Page):
     page.bgcolor = "#F2F4F7"
 
     BLUE_COLOR = "#1D5BBA"
+
+    # مقادیر پیش‌فرض استاندارد
+    DEFAULTS = {
+        "tax": 10.0,
+        "sale1": 0.5,
+        "sale_thresh": 50000000,
+        "sale2": 0.25,
+        "rent_conv": 3.0,
+        "rent_comm": 25.0,
+    }
     
     def format_input(e):
         raw_value = e.control.value.replace(",", "")
@@ -60,6 +70,19 @@ def main(page: ft.Page):
     def get_raw_value(formatted_str):
         if not formatted_str: return 0
         return int(formatted_str.replace(",", ""))
+
+    def safe_float(val_str, default=0.0):
+        try:
+            return float(val_str)
+        except ValueError:
+            return default
+
+    def fmt_percent(val):
+        return f"{val:g}"
+
+    def get_setting(key):
+        val = page.client_storage.get(key)
+        return float(val) if val is not None else DEFAULTS[key]
 
     # هدر آبی
     header = ft.Container(
@@ -95,6 +118,85 @@ def main(page: ft.Page):
             shadow=ft.BoxShadow(blur_radius=15, color=ft.colors.BLACK12, offset=ft.Offset(0, 5))
         )
         return tf, container
+
+    def create_setting_field(label_text, default_value, is_currency=False):
+        tf = ft.TextField(
+            label=label_text,
+            value=f"{int(default_value):,}" if is_currency else fmt_percent(default_value),
+            bgcolor=ft.colors.TRANSPARENT,
+            border=ft.InputBorder.NONE,
+            content_padding=15,
+            text_align=ft.TextAlign.LEFT,
+            input_filter=ft.InputFilter(allow=True, regex_string=r"[0-9,]" if is_currency else r"[0-9.]"),
+            on_change=format_input if is_currency else None
+        )
+        container = ft.Container(
+            content=tf,
+            bgcolor=ft.colors.WHITE,
+            border_radius=15,
+            shadow=ft.BoxShadow(blur_radius=8, color=ft.colors.BLACK12, offset=ft.Offset(0, 3)),
+            margin=ft.margin.only(bottom=10)
+        )
+        return container, tf
+
+    # ================= بخش تنظیمات و متغیرها =================
+    set_tax_cont, set_tax = create_setting_field("مالیات بر ارزش افزوده (درصد %)", get_setting("tax"))
+    set_sale1_cont, set_sale1 = create_setting_field("کمیسیون فروش تا سقف معین (درصد %)", get_setting("sale1"))
+    set_thresh_cont, set_thresh = create_setting_field("سقف کمیسیون اول (تومان)", get_setting("sale_thresh"), True)
+    set_sale2_cont, set_sale2 = create_setting_field("کمیسیون فروش بالای سقف (درصد %)", get_setting("sale2"))
+    set_rent_conv_cont, set_rent_conv = create_setting_field("ضریب تبدیل رهن به اجاره (درصد %)", get_setting("rent_conv"))
+    set_rent_comm_cont, set_rent_comm = create_setting_field("سهم کمیسیون از کل اجاره (درصد %)", get_setting("rent_comm"))
+
+    save_msg = ft.Text("", color=ft.colors.GREEN_600, size=13, weight=ft.FontWeight.BOLD, text_align=ft.TextAlign.CENTER)
+
+    def save_settings(e):
+        page.client_storage.set("tax", safe_float(set_tax.value, DEFAULTS["tax"]))
+        page.client_storage.set("sale1", safe_float(set_sale1.value, DEFAULTS["sale1"]))
+        page.client_storage.set("sale_thresh", get_raw_value(set_thresh.value))
+        page.client_storage.set("sale2", safe_float(set_sale2.value, DEFAULTS["sale2"]))
+        page.client_storage.set("rent_conv", safe_float(set_rent_conv.value, DEFAULTS["rent_conv"]))
+        page.client_storage.set("rent_comm", safe_float(set_rent_comm.value, DEFAULTS["rent_comm"]))
+        
+        save_msg.color = ft.colors.GREEN_600
+        save_msg.value = "✓ تعرفه‌ها ذخیره شدند و در محاسبات اعمال می‌گردند."
+        page.update()
+
+    def reset_settings(e):
+        set_tax.value = fmt_percent(DEFAULTS["tax"])
+        set_sale1.value = fmt_percent(DEFAULTS["sale1"])
+        set_thresh.value = f"{int(DEFAULTS['sale_thresh']):,}"
+        set_sale2.value = fmt_percent(DEFAULTS["sale2"])
+        set_rent_conv.value = fmt_percent(DEFAULTS["rent_conv"])
+        set_rent_comm.value = fmt_percent(DEFAULTS["rent_comm"])
+        for k, v in DEFAULTS.items():
+            page.client_storage.set(k, v)
+        save_msg.color = BLUE_COLOR
+        save_msg.value = "↺ تنظیمات به مقادیر پیش‌فرض بازگردانده شد."
+        page.update()
+
+    settings_view = ft.Column([
+        ft.Container(height=5),
+        ft.Text("در این بخش می‌توانید تعرفه‌های قانونی اتحادیه را تغییر دهید.", size=12, color=ft.colors.GREY_600),
+        ft.Divider(height=10, color=ft.colors.TRANSPARENT),
+        set_tax_cont,
+        set_sale1_cont,
+        set_thresh_cont,
+        set_sale2_cont,
+        set_rent_conv_cont,
+        set_rent_comm_cont,
+        save_msg,
+        ft.ElevatedButton(
+            content=ft.Row([ft.Icon(ft.icons.SAVE), ft.Text("ذخیره تنظیمات", size=16, weight=ft.FontWeight.BOLD)], alignment=ft.MainAxisAlignment.CENTER),
+            bgcolor=ft.colors.GREEN_600, color=ft.colors.WHITE,
+            style=ft.ButtonStyle(shape=ft.RoundedRectangleBorder(radius=20), padding=20),
+            on_click=save_settings
+        ),
+        ft.TextButton(
+            content=ft.Row([ft.Icon(ft.icons.RESTORE, size=18), ft.Text("بازگشت به پیش‌فرض", size=13)], alignment=ft.MainAxisAlignment.CENTER),
+            on_click=reset_settings
+        ),
+        ft.Container(height=20)
+    ], scroll=ft.ScrollMode.AUTO)
 
     # ================= بخش خرید و فروش =================
     sale_word_txt = ft.Text(value="", size=12, color=BLUE_COLOR, weight=ft.FontWeight.W_500)
@@ -133,14 +235,25 @@ def main(page: ft.Page):
     def calc_sale(e):
         total = get_raw_value(sale_input.value)
         if total == 0: return
-        base = total * 0.005 if total <= 50_000_000 else (50_000_000 * 0.005) + ((total - 50_000_000) * 0.0025)
-        tax = base * 0.09
+        
+        thresh = get_raw_value(set_thresh.value)
+        r1 = safe_float(set_sale1.value, DEFAULTS["sale1"]) / 100.0
+        r2 = safe_float(set_sale2.value, DEFAULTS["sale2"]) / 100.0
+        tax_pct = safe_float(set_tax.value, DEFAULTS["tax"])
+        tax_rate = tax_pct / 100.0
+        
+        if total <= thresh:
+            base = total * r1
+        else:
+            base = (thresh * r1) + ((total - thresh) * r2)
+            
+        tax = base * tax_rate
         final_party = base + tax
         
         s_total_income.value = f"{final_party * 2:,.0f} ₸"
         s_party_share.value = f"{final_party:,.0f} تومان"
         s_base_txt.value = f"کمیسیون خالص: {base:,.0f} تومان"
-        s_tax_txt.value = f"مالیات (۹٪): {tax:,.0f} تومان"
+        s_tax_txt.value = f"مالیات ({fmt_percent(tax_pct)}٪): {tax:,.0f} تومان"
         
         sale_result_card.visible = True
         page.update()
@@ -208,16 +321,21 @@ def main(page: ft.Page):
         rent = get_raw_value(rent_input.value)
         if mortgage == 0 and rent == 0: return
         
-        total_rent_base = rent + (mortgage * 0.03)
-        base = total_rent_base * 0.25 
-        tax = base * 0.09
+        conv_rate = safe_float(set_rent_conv.value, DEFAULTS["rent_conv"]) / 100.0
+        comm_rate = safe_float(set_rent_comm.value, DEFAULTS["rent_comm"]) / 100.0
+        tax_pct = safe_float(set_tax.value, DEFAULTS["tax"])
+        tax_rate = tax_pct / 100.0
+        
+        total_rent_base = rent + (mortgage * conv_rate)
+        base = total_rent_base * comm_rate
+        tax = base * tax_rate
         final_party = base + tax
         
         r_total_income.value = f"{final_party * 2:,.0f} ₸"
         r_party_share.value = f"{final_party:,.0f} تومان"
         r_eq_txt.value = f"اجاره پایه (با تبدیل رهن): {total_rent_base:,.0f} ت"
         r_base_txt.value = f"کمیسیون خالص: {base:,.0f} تومان"
-        r_tax_txt.value = f"مالیات (۹٪): {tax:,.0f} تومان"
+        r_tax_txt.value = f"مالیات ({fmt_percent(tax_pct)}٪): {tax:,.0f} تومان"
         
         rent_result_card.visible = True
         page.update()
@@ -242,7 +360,6 @@ def main(page: ft.Page):
     c_toman_word = ft.Text("", size=14, color=BLUE_COLOR, weight=ft.FontWeight.BOLD, text_align=ft.TextAlign.CENTER)
     c_rial_word = ft.Text("", size=14, color=ft.colors.GREY_700, weight=ft.FontWeight.BOLD, text_align=ft.TextAlign.CENTER)
     
-    # متون حروفی که زیر هر کادر قرار می‌گیرند
     toman_under_txt = ft.Text(value="", size=12, color=BLUE_COLOR, weight=ft.FontWeight.W_500)
     rial_under_txt = ft.Text(value="", size=12, color=BLUE_COLOR, weight=ft.FontWeight.W_500)
 
@@ -320,7 +437,6 @@ def main(page: ft.Page):
         converter_word_card
     ], scroll=ft.ScrollMode.AUTO)
 
-
     # ================= منوی تب مدرن بالای صفحه =================
     modern_tabs = ft.Tabs(
         selected_index=0,
@@ -332,8 +448,10 @@ def main(page: ft.Page):
             ft.Tab(text="خرید/فروش", icon=ft.icons.HANDSHAKE, content=ft.Container(content=sale_view, padding=20)),
             ft.Tab(text="رهن/اجاره", icon=ft.icons.HOME_WORK, content=ft.Container(content=rent_view, padding=20)),
             ft.Tab(text="تبدیل واحد", icon=ft.icons.SYNC, content=ft.Container(content=converter_view, padding=20)),
+            ft.Tab(text="تنظیمات", icon=ft.icons.SETTINGS, content=ft.Container(content=settings_view, padding=20)),
         ],
         expand=1,
+        scrollable=True
     )
 
     page.add(header, modern_tabs)
